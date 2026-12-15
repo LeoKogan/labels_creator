@@ -105,6 +105,7 @@ def build_config_from_label_type(label_type_doc):
         "price_rotation": label_type_doc.price_rotation or 0,
         "price_font_type": label_type_doc.get("price_font_type") or "Helvetica-Bold",
         "price_font_size": label_type_doc.get("price_font_size") or 8,
+        "price_text_align": label_type_doc.get("price_text_align") or "Left",
         "show_qr_code": label_type_doc.get("show_qr_code", 1),
         "show_sku": label_type_doc.get("show_sku", 1),
         "show_product_name": label_type_doc.show_product_name or 0,
@@ -171,6 +172,7 @@ def get_label_dimensions():
                 "price_rotation": lt.price_rotation or 0,
                 "price_font_type": lt.get("price_font_type") or "Helvetica-Bold",
                 "price_font_size": lt.get("price_font_size") or 10,
+                "price_text_align": lt.get("price_text_align") or "Left",
                 "file_name": lt.file_name or "labels"
             }
         return data
@@ -495,9 +497,15 @@ def _layout_blocks(c, blocks, label_width_pts, label_height_pts, obstacles, scal
         else:
             lines = [b["text"]]
         if any(c.stringWidth(line, b["font"], size) > width + 0.01 for line in lines):
-            fits = False
             if hard_wrap:
+                # Last resort: split over-long words so they fit the width
                 lines = _hard_wrap(c, lines, b["font"], size, width)
+            else:
+                fits = False
+        max_lines = b.get("max_lines")
+        if max_lines and len(lines) > max_lines:
+            lines = lines[:max_lines]
+            lines[-1] = _with_ellipsis(c, lines[-1], b["font"], size, width)
 
         height = size + (len(lines) - 1) * size * LINE_SPACING + size * DESCENT
         top = b["top"]
@@ -520,6 +528,14 @@ def _layout_blocks(c, blocks, label_width_pts, label_height_pts, obstacles, scal
         occupied.append((left, right, top, top + height))
 
     return placed, fits
+
+
+def _with_ellipsis(c, line, font_name, font_size, max_width):
+    """Append an ellipsis to line, trimming characters until it fits max_width."""
+    line = line.rstrip() + "\u2026"
+    while len(line) > 1 and c.stringWidth(line, font_name, font_size) > max_width:
+        line = line[:-2].rstrip() + "\u2026"
+    return line
 
 
 def draw_label(c, x, y, sku, name, price, label_width, label_height, config, qr_dir):
@@ -591,7 +607,7 @@ def draw_label(c, x, y, sku, name, price, label_width, label_height, config, qr_
         if other_shown and other_left > left and abs(offset(f"{other_prefix}_y_offset") - top) < size * LINE_SPACING:
             right = min(right, other_left - 2)
         blocks.append(dict(
-            text=text, left=left, right=max(right, left + 1), top=top, wrap=True,
+            kind=prefix, text=text, left=left, right=max(right, left + 1), top=top, wrap=True,
             font=config.get(f"{prefix}_font_type", default_font), size=size,
             max_word_length=config.get(f"{prefix}_max_word_length"),
             align=config.get(f"{prefix}_text_align", default_align),
@@ -607,7 +623,7 @@ def draw_label(c, x, y, sku, name, price, label_width, label_height, config, qr_
         blocks.append(dict(
             text=price_text, left=left, right=max(right, left + 1), top=offset("price_y_offset"), wrap=False,
             font=price_font, size=_fit_font_size(c, price_text, price_font, price_size, right - left),
-            max_word_length=None, align="Left",
+            max_word_length=None, align=config.get("price_text_align") or "Left",
         ))
 
     # Shrink all text together until everything fits on the physical label
@@ -619,6 +635,15 @@ def draw_label(c, x, y, sku, name, price, label_width, label_height, config, qr_
         if all(p["size"] <= MIN_FONT_SIZE for p in placed):
             break
     if not fits:
+        placed, fits = _layout_blocks(c, blocks, label_width_pts, label_height_pts, obstacles, scale, hard_wrap=True)
+    # Still too much text: shorten the product name (with an ellipsis) so the
+    # SKU and price - the data the label is for - stay on the label.
+    name_block = next((b for b in blocks if b.get("kind") == "product_name"), None)
+    while not fits and name_block is not None:
+        current = next(p for p in placed if p.get("kind") == "product_name")
+        if len(current["lines"]) <= 1:
+            break
+        name_block["max_lines"] = len(current["lines"]) - 1
         placed, fits = _layout_blocks(c, blocks, label_width_pts, label_height_pts, obstacles, scale, hard_wrap=True)
 
     # Clip to the label so nothing can ever print onto a neighbouring label
@@ -640,10 +665,7 @@ def draw_label(c, x, y, sku, name, price, label_width, label_height, config, qr_
             if not visible:
                 continue
             lines = lines[:len(visible)]
-            last = lines[-1].rstrip() + "\u2026"
-            while len(last) > 1 and c.stringWidth(last, p["font"], p["size"]) > width:
-                last = last[:-2].rstrip() + "\u2026"
-            lines[-1] = last
+            lines[-1] = _with_ellipsis(c, lines[-1], p["font"], p["size"], width)
             frappe.log_error(
                 f"Label text truncated to fit a {label_width}x{label_height} in label: {p['text']!r}",
                 "Label Text Truncated"

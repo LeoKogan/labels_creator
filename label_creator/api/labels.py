@@ -259,6 +259,7 @@ def get_label_types():
                 "price_rotation": lt.price_rotation or 0,
                 "price_font_type": lt.get("price_font_type") or "Helvetica-Bold",
                 "price_font_size": lt.get("price_font_size") or 8,
+                "price_text_align": lt.get("price_text_align") or "Left",
                 "show_qr_code": lt.get("show_qr_code", 1),
                 "show_sku": lt.get("show_sku", 1),
                 "show_product_name": lt.show_product_name or 0,

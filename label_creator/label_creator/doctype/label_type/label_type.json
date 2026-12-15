@@ -72,6 +72,7 @@
   "column_break_price",
   "price_font_type",
   "price_font_size",
+  "price_text_align",
   "file_tab",
   "file_name"
  ],
@@ -518,6 +519,15 @@
    "depends_on": "eval:doc.show_price"
   },
   {
+   "fieldname": "price_text_align",
+   "fieldtype": "Select",
+   "label": "Price Text Alignment",
+   "options": "Left\nCentre\nRight",
+   "default": "Left",
+   "description": "Portrait labels only. Landscape prices are centred on their X/Y offset point.",
+   "depends_on": "eval:doc.show_price && doc.label_orientation != 'landscape'"
+  },
+  {
    "fieldname": "file_tab",
    "fieldtype": "Tab Break",
    "label": "File Settings"
@@ -531,7 +541,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2025-01-14 12:00:00.000000",
+ "modified": "2026-12-15 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Label Creator",
  "name": "Label Type",
