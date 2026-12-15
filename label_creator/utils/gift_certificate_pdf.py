@@ -36,6 +36,8 @@ PAD_TOP = 9 * mm
 PAD_SIDE = 8 * mm
 PAD_BOTTOM = 7 * mm
 FRAME_MARGIN = 3 * mm
+LOGO_IMG_H = 12 * mm
+LOGO_BOX_H = LOGO_IMG_H + 3 * mm
 
 
 def get_gift_certificate_type(doc):
@@ -182,7 +184,10 @@ def _draw_certificate_page(c, doc, gc_type, assets_dir):
 # --- section height estimators (points) -------------------------------
 
 def _header_height(gc_type):
-	h = 34 if not gc_type.logo_url else 30  # badge circle or logo box
+	# Must match _draw_header: badge circle (2 * 15pt + 4pt gap) or logo
+	# box (12mm image + 3mm padding, + 4pt gap). Under-estimating the logo
+	# box made the title/tagline/divider overlap the recipient section.
+	h = 34 if not gc_type.logo_url else LOGO_BOX_H + 4
 	h += 4 + 20  # gap + title line
 	if gc_type.tagline_text:
 		h += 3 + 11
@@ -242,9 +247,9 @@ def _draw_header(c, gc_type, width_pt, top_y):
 			from reportlab.lib.utils import ImageReader
 			img = ImageReader(logo_path)
 			iw, ih = img.getSize()
-			target_h = 12 * mm
+			target_h = LOGO_IMG_H
 			target_w = target_h * iw / ih
-			box_w, box_h = target_w + 8 * mm, target_h + 3 * mm
+			box_w, box_h = target_w + 8 * mm, LOGO_BOX_H
 			_draw_rounded_card(c, cx - box_w / 2, top_y - box_h, box_w, box_h, 3, white)
 			c.drawImage(img, cx - target_w / 2, top_y - box_h + (box_h - target_h) / 2,
 				width=target_w, height=target_h, preserveAspectRatio=True, mask="auto")
@@ -263,14 +268,16 @@ def _draw_header(c, gc_type, width_pt, top_y):
 		_draw_gift_icon(c, cx, ccy, 8, white)
 		y = top_y - 2 * r - 4
 
+	max_w = width_pt - 2 * PAD_SIDE
+	title = gc_type.title_text or ""
 	c.setFillColor(white)
-	c.setFont(FONT_BOLD, 18)
-	c.drawCentredString(cx, y - 14, gc_type.title_text or "")
+	c.setFont(FONT_BOLD, _fit(c, title, FONT_BOLD, 18, max_w))
+	c.drawCentredString(cx, y - 14, title)
 	y -= 20
 
 	if gc_type.tagline_text:
 		c.setFillColorRGB(1, 1, 1, alpha=0.88)
-		c.setFont(FONT_ITALIC, 9.5)
+		c.setFont(FONT_ITALIC, _fit(c, gc_type.tagline_text, FONT_ITALIC, 9.5, max_w))
 		c.drawCentredString(cx, y - 8, gc_type.tagline_text)
 		y -= 3 + 11
 
@@ -316,7 +323,7 @@ def _draw_value(c, doc, gc_type, width_pt, top_y):
 
 	amount_text = frappe.utils.fmt_money(doc.amount, currency=gc_type.default_currency)
 	c.setFillColor(HexColor("#0b2e2a"))
-	c.setFont(FONT_BOLD, 22)
+	c.setFont(FONT_BOLD, _fit(c, amount_text, FONT_BOLD, 22, width_pt - 2 * PAD_SIDE - 12))
 	c.drawCentredString(cx, box_y + 11, amount_text)
 
 
@@ -329,8 +336,9 @@ def _draw_qr(c, gc_type, width_pt, top_y, qr_path):
 
 	if gc_type.qr_instruction_text:
 		c.setFillColorRGB(1, 1, 1, alpha=0.9)
-		c.setFont(FONT_BOLD, 8.5)
-		c.drawCentredString(cx, box_y - 11, gc_type.qr_instruction_text.upper())
+		text = gc_type.qr_instruction_text.upper()
+		c.setFont(FONT_BOLD, _fit(c, text, FONT_BOLD, 8.5, width_pt - 2 * PAD_SIDE))
+		c.drawCentredString(cx, box_y - 11, text)
 
 
 def _draw_details(c, doc, gc_type, width_pt, top_y, content_width):
@@ -345,8 +353,9 @@ def _draw_details(c, doc, gc_type, width_pt, top_y, content_width):
 	c.setFont(FONT_BOLD, 7.5)
 	c.drawCentredString(PAD_SIDE + col_w / 2, box_y + box_h - 12, (gc_type.code_label or "").upper())
 	c.setFillColor(HexColor("#000000"))
-	c.setFont(FONT_BOLD, 9.5)
-	c.drawCentredString(PAD_SIDE + col_w / 2, box_y + box_h - 24, doc.certificate_code or "")
+	code_text = doc.certificate_code or ""
+	c.setFont(FONT_BOLD, _fit(c, code_text, FONT_BOLD, 9.5, col_w - 8))
+	c.drawCentredString(PAD_SIDE + col_w / 2, box_y + box_h - 24, code_text)
 
 	expiry_text = (
 		frappe.utils.formatdate(doc.expiration, "MMM d, yyyy") if doc.expiration
@@ -356,7 +365,7 @@ def _draw_details(c, doc, gc_type, width_pt, top_y, content_width):
 	c.setFont(FONT_BOLD, 7.5)
 	c.drawCentredString(PAD_SIDE + col_w + col_w / 2, box_y + box_h - 12, (gc_type.expiry_label or "").upper())
 	c.setFillColor(HexColor("#000000"))
-	c.setFont(FONT_BOLD, 9.5)
+	c.setFont(FONT_BOLD, _fit(c, expiry_text, FONT_BOLD, 9.5, col_w - 8))
 	c.drawCentredString(PAD_SIDE + col_w + col_w / 2, box_y + box_h - 24, expiry_text)
 
 	c.setStrokeColor(HexColor("#e2e8f0"))
@@ -377,7 +386,7 @@ def _draw_footer(c, doc, gc_type, width_pt, top_y, barcode_path, social_qr_path,
 		c.drawImage(barcode_path, cx - bw / 2, box_y + box_h - bh - 2, width=bw, height=bh,
 			preserveAspectRatio=True, mask="auto")
 		c.setFillColor(HexColor("#000000"))
-		c.setFont(FONT_BOLD, 7.5)
+		c.setFont(FONT_BOLD, _fit(c, doc.certificate_code or "", FONT_BOLD, 7.5, bw + 6 * mm))
 		c.drawCentredString(cx, box_y + 3, doc.certificate_code or "")
 		y = box_y - 5
 
@@ -433,6 +442,15 @@ def _draw_footer_links(c, gc_type, width_pt, top_y, social_qr_path):
 
 
 # --- drawing primitives ---------------------------------------------------
+
+def _fit(c, text, font_name, font_size, max_width, min_size=5):
+	"""Largest font size <= font_size at which text fits max_width, so long
+	titles/codes/amounts shrink instead of running past their box or the card edge."""
+	size = font_size
+	while size > min_size and c.stringWidth(text or "", font_name, size) > max_width:
+		size -= 0.25
+	return size
+
 
 def _draw_rounded_card(c, x, y, w, h, radius, fill_color):
 	c.setFillColorRGB(0, 0, 0, alpha=0.12)
