@@ -9,163 +9,399 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph
 
+
+def _parse_uploaded_csv(file_data, aggregated_content):
+	"""Parse one uploaded CSV into aggregated_content.
+
+	Returns (labels_added, skipped_rows, file_error_or_None).
+	Does not abort the whole batch when a single file is invalid.
+	"""
+	content = file_data.get("content", "") or ""
+	filename = file_data.get("filename", "") or "untitled"
+	skipped_rows = []
+	labels_added = 0
+
+	lines = content.strip().split("\n")
+	if not lines or not any(line.strip() for line in lines):
+		return 0, skipped_rows, f"File '{filename}' is empty"
+
+	reader = csv.reader(lines)
+	header = next(reader, None)
+
+	if not header:
+		return 0, skipped_rows, f"File '{filename}' has no header row"
+
+	# Normalize header names (strip whitespace, lowercase)
+	header_map = {col.strip().lower(): idx for idx, col in enumerate(header)}
+
+	# Format 1: product, sku, quantity, display_price
+	format1_fields = {"product", "sku", "quantity", "display_price"}
+	# Format 2: name, sku, retail_price
+	format2_fields = {"name", "sku", "retail_price"}
+
+	has_format1 = format1_fields.issubset(header_map)
+	has_format2 = format2_fields.issubset(header_map)
+
+	if not has_format1 and not has_format2:
+		missing_from_format1 = format1_fields - set(header_map.keys())
+		missing_from_format2 = format2_fields - set(header_map.keys())
+		return (
+			0,
+			skipped_rows,
+			f"File '{filename}' is missing required columns.\n\n"
+			f"Expected Format 1 columns: product, sku, quantity, display_price\n"
+			f"Missing: {', '.join(sorted(missing_from_format1))}\n\n"
+			f"OR\n\n"
+			f"Expected Format 2 columns: name, sku, retail_price\n"
+			f"Missing: {', '.join(sorted(missing_from_format2))}\n\n"
+			f"Found columns: {', '.join(header_map.keys())}",
+		)
+
+	if has_format1:
+		row_number = 1  # Start after header
+		for row in reader:
+			row_number += 1
+			try:
+				sku = row[header_map["sku"]].strip().upper()
+				product = row[header_map["product"]].strip()
+				display_price = "{:.2f}".format(float(row[header_map["display_price"]]))
+				quantity = int(row[header_map["quantity"]])
+
+				if not sku:
+					skipped_rows.append(f"{filename}:row {row_number} - empty SKU")
+					continue
+
+				if sku not in aggregated_content:
+					aggregated_content[sku] = {
+						"sku": sku,
+						"product": product,
+						"display_price": display_price,
+						"quantity": 0,
+						"source": "csv",
+					}
+				aggregated_content[sku]["quantity"] += quantity
+				labels_added += quantity
+			except ValueError as e:
+				skipped_rows.append(f"{filename}:row {row_number} - invalid value: {str(e)}")
+				continue
+			except IndexError:
+				skipped_rows.append(f"{filename}:row {row_number} - missing column")
+				continue
+
+	elif has_format2:
+		inventory_columns = [col for col in header_map.keys() if col.startswith("inventory_")]
+		row_number = 1
+		for row in reader:
+			row_number += 1
+			try:
+				sku = row[header_map["sku"]].strip().upper()
+				product_name = row[header_map["name"]].strip()
+				display_price = "{:.2f}".format(float(row[header_map["retail_price"]]))
+				quantity = sum(
+					int(row[header_map[col]])
+					for col in inventory_columns
+					if col in header_map and row[header_map[col]].isdigit()
+				)
+
+				if not sku:
+					skipped_rows.append(f"{filename}:row {row_number} - empty SKU")
+					continue
+
+				if sku not in aggregated_content:
+					aggregated_content[sku] = {
+						"sku": sku,
+						"product": product_name,
+						"display_price": display_price,
+						"quantity": 0,
+						"source": "csv",
+					}
+				aggregated_content[sku]["quantity"] += quantity
+				labels_added += quantity
+			except ValueError as e:
+				skipped_rows.append(f"{filename}:row {row_number} - invalid value: {str(e)}")
+				continue
+			except IndexError:
+				skipped_rows.append(f"{filename}:row {row_number} - missing column")
+				continue
+
+	return labels_added, skipped_rows, None
+
+
 @frappe.whitelist(allow_guest=False)
 def upload_and_process(files_json):
-    """
-    Process uploaded CSV files and return product data
-    """
-    try:
-        files_data = json.loads(files_json)
-        aggregated_content = {}
-        total_labels = 0
-        skipped_rows = []  # Track rows that were skipped due to parsing errors
+	"""
+	Process uploaded CSV files and return product data.
+	Invalid files are skipped so a mixed batch can still succeed.
+	"""
+	try:
+		files_data = json.loads(files_json)
+		if not isinstance(files_data, list):
+			return {
+				"success": False,
+				"message": "Invalid upload data.",
+				"file_errors": ["Upload data must be a list of files."],
+				"processed_content": [],
+				"total_labels": 0,
+			}
 
-        for file_data in files_data:
-            content = file_data.get('content', '')
-            filename = file_data.get('filename', '')
+		aggregated_content = {}
+		total_labels = 0
+		skipped_rows = []
+		file_errors = []
 
-            # Parse CSV content
-            lines = content.strip().split('\n')
-            if not lines:
-                return {
-                    "success": False,
-                    "message": f"File '{filename}' is empty"
-                }
+		for file_data in files_data:
+			if not isinstance(file_data, dict):
+				file_errors.append("One uploaded file was not readable.")
+				continue
+			labels_added, file_skipped, file_error = _parse_uploaded_csv(file_data, aggregated_content)
+			skipped_rows.extend(file_skipped)
+			if file_error:
+				file_errors.append(file_error)
+			total_labels += labels_added
 
-            reader = csv.reader(lines)
-            header = next(reader, None)
+		if not aggregated_content:
+			parts = []
+			if file_errors:
+				parts.append("\n\n".join(file_errors))
+			if skipped_rows:
+				parts.append(
+					"Skipped rows:\n" + "\n".join(skipped_rows[:20])
+				)
+			if not parts:
+				parts.append(
+					"No valid product data found in the uploaded file(s). Please check that your CSV contains valid data rows."
+				)
+			return {
+				"success": False,
+				"message": "\n\n".join(parts),
+				"file_errors": file_errors,
+				"skipped_rows_count": len(skipped_rows),
+				"skipped_rows_sample": skipped_rows[:20],
+				"processed_content": [],
+				"total_labels": 0,
+			}
 
-            if not header:
-                return {
-                    "success": False,
-                    "message": f"File '{filename}' has no header row"
-                }
+		processed_content = list(aggregated_content.values())
 
-            # Normalize header names (strip whitespace, lowercase)
-            header_map = {col.strip().lower(): idx for idx, col in enumerate(header)}
+		if skipped_rows:
+			frappe.log_error(
+				f"Skipped {len(skipped_rows)} rows during CSV processing:\n" + "\n".join(skipped_rows[:50]),
+				"Label Creator - Skipped Rows",
+			)
 
-            # Check for required fields
-            # Format 1: product, sku, quantity, display_price
-            format1_fields = {'product', 'sku', 'quantity', 'display_price'}
-            # Format 2: name, sku, retail_price
-            format2_fields = {'name', 'sku', 'retail_price'}
+		return {
+			"success": True,
+			"processed_content": processed_content,
+			"total_labels": total_labels,
+			"skipped_rows_count": len(skipped_rows),
+			"skipped_rows_sample": skipped_rows[:20],
+			"file_errors": file_errors,
+		}
 
-            has_format1 = format1_fields.issubset(header_map)
-            has_format2 = format2_fields.issubset(header_map)
+	except Exception as e:
+		frappe.log_error(frappe.get_traceback(), "Label Creator Upload Error")
+		return {
+			"success": False,
+			"message": str(e),
+			"file_errors": [str(e)],
+			"processed_content": [],
+			"total_labels": 0,
+		}
 
-            if not has_format1 and not has_format2:
-                # Neither format matches - provide helpful error message
-                missing_from_format1 = format1_fields - set(header_map.keys())
-                missing_from_format2 = format2_fields - set(header_map.keys())
 
-                return {
-                    "success": False,
-                    "message": f"File '{filename}' is missing required columns.\n\n"
-                               f"Expected Format 1 columns: product, sku, quantity, display_price\n"
-                               f"Missing: {', '.join(missing_from_format1)}\n\n"
-                               f"OR\n\n"
-                               f"Expected Format 2 columns: name, sku, retail_price\n"
-                               f"Missing: {', '.join(missing_from_format2)}\n\n"
-                               f"Found columns: {', '.join(header_map.keys())}"
-                }
+def _item_display_price(item_code):
+	"""Retail/selling price used on labels for ERP items.
 
-            # Process File Type 1: product, sku, quantity, display_price
-            if has_format1:
-                row_number = 1  # Start after header
-                for row in reader:
-                    row_number += 1
-                    try:
-                        sku = row[header_map['sku']].strip().upper()
-                        product = row[header_map['product']].strip()
-                        display_price = "{:.2f}".format(float(row[header_map['display_price']]))
-                        quantity = int(row[header_map['quantity']])
+	CSV uploads use display_price (Format 1) or retail_price (Format 2) from the
+	file. For items added from ERPNext, use the Item Price on the default
+	selling price list (Selling Settings), then any selling Item Price, then
+	Item.standard_rate.
+	"""
+	price_list = frappe.db.get_single_value("Selling Settings", "selling_price_list")
+	rate = None
+	if price_list:
+		rate = frappe.db.get_value(
+			"Item Price",
+			{"item_code": item_code, "price_list": price_list, "selling": 1},
+			"price_list_rate",
+		)
+	if rate is None:
+		rate = frappe.db.get_value(
+			"Item Price",
+			{"item_code": item_code, "selling": 1},
+			"price_list_rate",
+		)
+	if rate is None:
+		rate = frappe.db.get_value("Item", item_code, "standard_rate") or 0
+	try:
+		return "{:.2f}".format(float(rate))
+	except (TypeError, ValueError):
+		return "0.00"
 
-                        if not sku:  # Skip rows with empty SKU
-                            skipped_rows.append(f"{filename}:row {row_number} - empty SKU")
-                            continue
 
-                        if sku not in aggregated_content:
-                            aggregated_content[sku] = {
-                                "sku": sku,
-                                "product": product,
-                                "display_price": display_price,
-                                "quantity": 0
-                            }
-                        aggregated_content[sku]["quantity"] += quantity
-                        total_labels += quantity
-                    except ValueError as e:
-                        skipped_rows.append(f"{filename}:row {row_number} - invalid value: {str(e)}")
-                        continue
-                    except IndexError as e:
-                        skipped_rows.append(f"{filename}:row {row_number} - missing column")
-                        continue
+def _item_to_label_row(item_code, quantity=1):
+	"""Map an ERP Item to the same row shape the CSV preview uses."""
+	if not item_code:
+		return None
+	item = frappe.db.get_value(
+		"Item",
+		{"item_code": item_code, "disabled": 0},
+		["item_code", "item_name"],
+		as_dict=True,
+	)
+	if not item:
+		return None
+	sku = (item.item_code or "").strip().upper()
+	if not sku:
+		return None
+	try:
+		qty = int(quantity or 1)
+	except (TypeError, ValueError):
+		qty = 1
+	if qty < 1:
+		qty = 1
+	return {
+		"sku": sku,
+		"product": (item.item_name or item.item_code or "").strip(),
+		"display_price": _item_display_price(item.item_code),
+		"quantity": qty,
+		"source": "erp",
+	}
 
-            # Process File Type 2: name, sku, retail_price
-            elif has_format2:
-                inventory_columns = [col for col in header_map.keys() if col.startswith('inventory_')]
-                row_number = 1  # Start after header
 
-                for row in reader:
-                    row_number += 1
-                    try:
-                        sku = row[header_map['sku']].strip().upper()
-                        product_name = row[header_map['name']].strip()
-                        display_price = "{:.2f}".format(float(row[header_map['retail_price']]))
-                        quantity = sum(
-                            int(row[header_map[col]]) for col in inventory_columns
-                            if col in header_map and row[header_map[col]].isdigit()
-                        )
+@frappe.whitelist(allow_guest=False)
+def search_items(query=None, limit=20):
+	"""Search Items by item code (SKU), name, or barcode for the label page."""
+	try:
+		query = (query or "").strip()
+		if not query:
+			return {"success": True, "items": []}
 
-                        if not sku:  # Skip rows with empty SKU
-                            skipped_rows.append(f"{filename}:row {row_number} - empty SKU")
-                            continue
+		try:
+			limit = int(limit or 20)
+		except (TypeError, ValueError):
+			limit = 20
+		limit = max(1, min(limit, 50))
 
-                        if sku not in aggregated_content:
-                            aggregated_content[sku] = {
-                                "sku": sku,
-                                "product": product_name,
-                                "display_price": display_price,
-                                "quantity": 0
-                            }
-                        aggregated_content[sku]["quantity"] += quantity
-                        total_labels += quantity
-                    except ValueError as e:
-                        skipped_rows.append(f"{filename}:row {row_number} - invalid value: {str(e)}")
-                        continue
-                    except IndexError:
-                        skipped_rows.append(f"{filename}:row {row_number} - missing column")
-                        continue
+		matched_codes = []
+		seen = set()
 
-        if not aggregated_content:
-            return {
-                "success": False,
-                "message": "No valid product data found in the uploaded file(s). Please check that your CSV contains valid data rows."
-            }
+		def add_code(code):
+			if code and code not in seen:
+				seen.add(code)
+				matched_codes.append(code)
 
-        processed_content = list(aggregated_content.values())
+		# Exact item code (scanner / typed SKU)
+		if frappe.db.exists("Item", {"item_code": query, "disabled": 0}):
+			add_code(query)
+		elif frappe.db.exists("Item", {"item_code": query.upper(), "disabled": 0}):
+			add_code(query.upper())
 
-        # Log skipped rows if any
-        if skipped_rows:
-            frappe.log_error(
-                f"Skipped {len(skipped_rows)} rows during CSV processing:\n" + "\n".join(skipped_rows[:50]),
-                "Label Creator - Skipped Rows"
-            )
+		# Exact barcode
+		if frappe.db.exists("DocType", "Item Barcode"):
+			for row in frappe.get_all(
+				"Item Barcode",
+				filters={"barcode": query},
+				fields=["parent"],
+				limit=10,
+			):
+				if frappe.db.exists("Item", {"item_code": row.parent, "disabled": 0}):
+					add_code(row.parent)
 
-        return {
-            "success": True,
-            "processed_content": processed_content,
-            "total_labels": total_labels,
-            "skipped_rows_count": len(skipped_rows),
-            "skipped_rows_sample": skipped_rows[:5] if skipped_rows else []  # Return first 5 for UI display
-        }
+		or_filters = [
+			["item_code", "like", f"%{query}%"],
+			["item_name", "like", f"%{query}%"],
+		]
+		for row in frappe.get_all(
+			"Item",
+			filters={"disabled": 0},
+			or_filters=or_filters,
+			fields=["item_code"],
+			limit=limit,
+		):
+			add_code(row.item_code)
 
-    except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Label Creator Upload Error")
-        return {
-            "success": False,
-            "message": str(e)
-        }
+		if frappe.db.exists("DocType", "Item Barcode") and len(matched_codes) < limit:
+			for row in frappe.get_all(
+				"Item Barcode",
+				filters={"barcode": ["like", f"%{query}%"]},
+				fields=["parent"],
+				limit=limit,
+			):
+				if frappe.db.exists("Item", {"item_code": row.parent, "disabled": 0}):
+					add_code(row.parent)
 
+		items = []
+		for code in matched_codes[:limit]:
+			row = _item_to_label_row(code, quantity=1)
+			if row:
+				items.append(row)
+
+		return {"success": True, "items": items}
+	except Exception as e:
+		frappe.log_error(frappe.get_traceback(), "Label Creator Item Search Error")
+		return {"success": False, "message": str(e), "items": []}
+
+
+@frappe.whitelist(allow_guest=False)
+def get_items_for_labels(item_codes=None, item_codes_json=None):
+	"""Load selected Items for the label page (Item list Print Labels action)."""
+	try:
+		codes = []
+		if item_codes_json:
+			try:
+				parsed = json.loads(item_codes_json)
+				if isinstance(parsed, list):
+					codes.extend([str(c).strip() for c in parsed if str(c).strip()])
+			except (TypeError, ValueError, json.JSONDecodeError):
+				pass
+		if item_codes:
+			if isinstance(item_codes, (list, tuple)):
+				codes.extend([str(c).strip() for c in item_codes if str(c).strip()])
+			else:
+				codes.extend([c.strip() for c in str(item_codes).split(",") if c.strip()])
+
+		# de-dupe, keep order
+		seen = set()
+		unique = []
+		for code in codes:
+			if code not in seen:
+				seen.add(code)
+				unique.append(code)
+
+		rows = []
+		missing = []
+		for code in unique:
+			row = _item_to_label_row(code, quantity=1)
+			if row:
+				rows.append(row)
+			else:
+				missing.append(code)
+
+		total_labels = sum(int(r.get("quantity") or 0) for r in rows)
+		if not rows:
+			return {
+				"success": False,
+				"message": "None of the selected items could be loaded. They may be disabled or missing.",
+				"processed_content": [],
+				"total_labels": 0,
+				"missing": missing,
+			}
+
+		return {
+			"success": True,
+			"processed_content": rows,
+			"total_labels": total_labels,
+			"missing": missing,
+		}
+	except Exception as e:
+		frappe.log_error(frappe.get_traceback(), "Label Creator Get Items Error")
+		return {
+			"success": False,
+			"message": str(e),
+			"processed_content": [],
+			"total_labels": 0,
+		}
 
 @frappe.whitelist(allow_guest=False)
 def generate_labels(label_type, processed_content_json):

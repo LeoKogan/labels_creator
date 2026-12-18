@@ -1,6 +1,6 @@
 {% extends "templates/web.html" %}
 
-<!-- Label Creator v2.6.0 - Updated: 2026-01-09 - Cache Buster: 20260109010000 -->
+<!-- Label Creator v2.7.0 - Updated: 2026-11-25 - Cache Buster: 20261125103700 -->
 
 {% block title %}{{ title }}{% endblock %}
 
@@ -9,7 +9,7 @@
     <div class="row">
         <div class="col-md-12">
             <h1 class="mb-4">Label Creator</h1>
-            <p class="text-muted">Upload CSV files to generate product labels with QR codes</p>
+            <p class="text-muted">Upload CSV files or add products from ERPNext to generate labels</p>
         </div>
     </div>
 
@@ -32,14 +32,14 @@
                     <h5 class="card-title">Upload CSV Files</h5>
 
                     <div class="upload-area p-4 text-center border rounded" style="border-style: dashed !important; background-color: #f8f9fa;">
-                        <input type="file" id="fileInput" multiple accept=".csv" style="display: none;">
+                        <input type="file" id="fileInput" multiple accept=".csv,.txt,text/csv,text/plain" style="display: none;">
                         <label for="fileInput" style="cursor: pointer; margin: 0;">
                             <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" fill="currentColor" class="bi bi-cloud-upload mb-3" viewBox="0 0 16 16">
                                 <path fill-rule="evenodd" d="M4.406 1.342A5.53 5.53 0 0 1 8 0c2.69 0 4.923 2 5.166 4.579C14.758 4.804 16 6.137 16 7.773 16 9.569 14.502 11 12.687 11H10a.5.5 0 0 1 0-1h2.688C13.979 10 15 8.988 15 7.773c0-1.216-1.02-2.228-2.313-2.228h-.5v-.5C12.188 2.825 10.328 1 8 1a4.53 4.53 0 0 0-2.941 1.1c-.757.652-1.153 1.438-1.153 2.055v.448l-.445.049C2.064 4.805 1 5.952 1 7.318 1 8.785 2.23 10 3.781 10H6a.5.5 0 0 1 0 1H3.781C1.708 11 0 9.366 0 7.318c0-1.763 1.266-3.223 2.942-3.593.143-.863.698-1.723 1.464-2.383z"/>
                                 <path fill-rule="evenodd" d="M7.646 4.146a.5.5 0 0 1 .708 0l3 3a.5.5 0 0 1-.708.708L8.5 5.707V14.5a.5.5 0 0 1-1 0V5.707L5.354 7.854a.5.5 0 1 1-.708-.708l3-3z"/>
                             </svg>
-                            <h5>Choose CSV Files</h5>
-                            <p class="text-muted">or drag and drop here</p>
+                            <h5>Choose CSV or TXT Files</h5>
+                            <p class="text-muted">or drag and drop here (you can add more than one batch)</p>
                         </label>
                     </div>
 
@@ -48,6 +48,18 @@
                     <button id="uploadBtn" class="btn btn-primary mt-3" style="display: none;">
                         Process Files
                     </button>
+                    <div id="rejectedFiles" class="alert alert-warning mt-3" style="display: none;"></div>
+
+                    <div class="mt-4 pt-3 border-top">
+                        <h5 class="card-title">Add products from ERPNext</h5>
+                        <p class="text-muted mb-2">Search by SKU, product name, or barcode. Press Enter to add an exact match — a barcode scanner works the same way. Prices use the default selling price list (the retail price that matches <code>display_price</code> / <code>retail_price</code> on a CSV).</p>
+                        <div class="d-flex gap-2">
+                            <input type="text" id="itemSearch" class="form-control" placeholder="SKU, name, or barcode" autocomplete="off">
+                            <button type="button" id="itemSearchBtn" class="btn btn-outline-primary">Search</button>
+                        </div>
+                        <div id="itemSearchResults" class="list-group mt-2"></div>
+                        <div id="itemSearchStatus" class="form-text mt-1"></div>
+                    </div>
                 </div>
             </div>
         </div>
@@ -123,6 +135,16 @@
         </div>
     </div>
 
+    <!-- Warnings (partial success: skipped files or rows) -->
+    <div id="warningSection" class="row mt-4" style="display: none;">
+        <div class="col-md-12">
+            <div class="alert alert-warning" role="alert">
+                <h5 class="alert-heading">Some files or rows were skipped</h5>
+                <div id="warningMessage" style="white-space: pre-wrap;"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Error Section -->
     <div id="errorSection" class="row mt-4" style="display: none;">
         <div class="col-md-12">
@@ -163,7 +185,7 @@
                         Download Again
                     </a>
                     <button id="generateAnotherBtn" class="btn btn-primary">
-                        Go Back
+                        Back to preview
                     </button>
                 </div>
             </div>
@@ -197,7 +219,7 @@
     <footer class="mt-5 pt-4 border-top">
         <div class="row">
             <div class="col-md-12 text-center text-muted">
-                <small>Label Creator v2.6.0 | Last Updated: 2026-01-24</small>
+                <small>Label Creator v2.7.0 | Last Updated: 2026-11-25</small>
             </div>
         </div>
     </footer>
@@ -206,10 +228,21 @@
 {% block style %}
 <style>
 .upload-area {
-    transition: background-color 0.3s;
+    transition: background-color 0.3s, border-color 0.3s, box-shadow 0.3s;
 }
 .upload-area:hover {
     background-color: #e9ecef !important;
+}
+.upload-area.drag-over {
+    background-color: #dbeafe !important;
+    border-color: #0d6efd !important;
+    box-shadow: 0 0 0 3px rgba(13, 110, 253, 0.25);
+}
+#itemSearchResults .list-group-item {
+    cursor: pointer;
+}
+#itemSearchResults .list-group-item:hover {
+    background-color: #e9ecef;
 }
 .card {
     box-shadow: 0 1px 3px rgba(0,0,0,0.12);
@@ -418,6 +451,7 @@ function loadLabelTypes() {
                 // Add event listener to show preview when label type changes
                 select.addEventListener('change', function() {
                     if (this.value) {
+                        try { localStorage.setItem('label_creator_last_label_type', this.value); } catch (e) {}
                         loadSingleLabelPreviewForType(this.value);
                         // Refresh row previews if data is loaded
                         if (processedContent.length > 0) {
@@ -428,11 +462,18 @@ function loadLabelTypes() {
                     }
                 });
 
-                // Load preview for first option if available
+                // Restore last used label type, otherwise the first option
                 if (Object.keys(labelTypesData).length > 0) {
                     const firstKey = Object.keys(labelTypesData)[0];
-                    select.value = firstKey;
-                    loadSingleLabelPreviewForType(firstKey);
+                    let initial = firstKey;
+                    try {
+                        const saved = localStorage.getItem('label_creator_last_label_type');
+                        if (saved && labelTypesData[saved]) {
+                            initial = saved;
+                        }
+                    } catch (e) {}
+                    select.value = initial;
+                    loadSingleLabelPreviewForType(initial);
                 }
 
                 // Add event listener for the page preview button
@@ -591,37 +632,174 @@ function closePagePreviewModal() {
 const fileInput = document.getElementById('fileInput');
 const uploadBtn = document.getElementById('uploadBtn');
 const fileList = document.getElementById('fileList');
+const uploadArea = document.querySelector('.upload-area');
+const rejectedFilesBox = document.getElementById('rejectedFiles');
 
-fileInput.addEventListener('change', function() {
-    if (this.files.length > 0) {
-        fileList.innerHTML = '<ul class="list-group"></ul>';
-        const ul = fileList.querySelector('ul');
+let selectedFiles = [];
+let csvItems = [];
+let erpItems = [];
+let processInFlight = false;
+let processQueued = false;
 
-        Array.from(this.files).forEach(file => {
-            const li = document.createElement('li');
-            li.className = 'list-group-item';
-            li.textContent = file.name;
-            ul.appendChild(li);
+function fileKey(file) {
+    return [file.name, file.size, file.lastModified].join('::');
+}
+
+function isAllowedFile(file) {
+    const name = (file.name || '').toLowerCase();
+    const type = (file.type || '').toLowerCase();
+    if (name.endsWith('.csv') || name.endsWith('.txt')) return true;
+    if (type === 'text/csv' || type === 'text/plain' || type === 'application/vnd.ms-excel') return true;
+    return false;
+}
+
+function mergeItemLists(lists) {
+    const map = {};
+    lists.forEach(function(list) {
+        (list || []).forEach(function(item) {
+            const sku = String(item.sku || '').trim().toUpperCase();
+            if (!sku) return;
+            const qty = parseInt(item.quantity, 10) || 0;
+            if (!map[sku]) {
+                map[sku] = {
+                    sku: sku,
+                    product: item.product,
+                    display_price: item.display_price,
+                    quantity: 0,
+                    source: item.source || 'csv'
+                };
+            } else if ((item.source === 'csv') && map[sku].source !== 'csv') {
+                // A CSV price/name is explicit, so it wins over an ERP row
+                map[sku].product = item.product;
+                map[sku].display_price = item.display_price;
+                map[sku].source = 'csv';
+            }
+            map[sku].quantity += qty;
         });
+    });
+    return Object.keys(map).map(function(k) { return map[k]; });
+}
 
-        uploadBtn.style.display = 'block';
+function syncProcessedFromSources() {
+    processedContent = mergeItemLists([csvItems, erpItems]);
+    const total = processedContent.reduce(function(sum, item) {
+        return sum + (parseInt(item.quantity, 10) || 0);
+    }, 0);
+    if (processedContent.length > 0) {
+        displayPreview(processedContent, total);
+        document.getElementById('previewSection').scrollIntoView({ behavior: 'smooth' });
     } else {
-        fileList.innerHTML = '';
-        uploadBtn.style.display = 'none';
+        document.getElementById('previewSection').style.display = 'none';
     }
-});
+}
 
-// Upload and process
-uploadBtn.addEventListener('click', function() {
-    const files = fileInput.files;
-    if (files.length === 0) return;
+function showRejected(rejected) {
+    if (!rejected || !rejected.length) {
+        rejectedFilesBox.style.display = 'none';
+        rejectedFilesBox.textContent = '';
+        return;
+    }
+    rejectedFilesBox.innerHTML = '';
+    const title = document.createElement('div');
+    title.innerHTML = '<strong>These files were not added:</strong>';
+    rejectedFilesBox.appendChild(title);
+    const ul = document.createElement('ul');
+    ul.className = 'mb-0 mt-2';
+    rejected.forEach(function(msg) {
+        const li = document.createElement('li');
+        li.textContent = msg;
+        ul.appendChild(li);
+    });
+    rejectedFilesBox.appendChild(ul);
+    rejectedFilesBox.style.display = 'block';
+}
 
+function showWarnings(parts) {
+    const section = document.getElementById('warningSection');
+    const box = document.getElementById('warningMessage');
+    if (!parts || !parts.length) {
+        section.style.display = 'none';
+        box.textContent = '';
+        return;
+    }
+    box.textContent = parts.join('\n\n');
+    section.style.display = 'block';
+}
+
+function hideError() {
+    document.getElementById('errorSection').style.display = 'none';
+}
+
+function renderFileList() {
+    fileList.innerHTML = '';
+    if (!selectedFiles.length) return;
+    const ul = document.createElement('ul');
+    ul.className = 'list-group';
+    selectedFiles.forEach(function(file, idx) {
+        const li = document.createElement('li');
+        li.className = 'list-group-item d-flex justify-content-between align-items-center';
+        const name = document.createElement('span');
+        name.textContent = file.name;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-sm btn-outline-danger';
+        btn.textContent = 'Remove';
+        btn.addEventListener('click', function() {
+            selectedFiles.splice(idx, 1);
+            renderFileList();
+            if (selectedFiles.length) {
+                processSelectedFiles();
+            } else {
+                csvItems = [];
+                hideError();
+                showWarnings([]);
+                syncProcessedFromSources();
+            }
+        });
+        li.appendChild(name);
+        li.appendChild(btn);
+        ul.appendChild(li);
+    });
+    fileList.appendChild(ul);
+}
+
+function addFiles(fileListLike) {
+    const rejected = [];
+    Array.from(fileListLike || []).forEach(function(file) {
+        if (!isAllowedFile(file)) {
+            rejected.push(file.name + ' — only CSV or TXT files are accepted');
+            return;
+        }
+        const key = fileKey(file);
+        if (selectedFiles.some(function(f) { return fileKey(f) === key; })) {
+            return;
+        }
+        selectedFiles.push(file);
+    });
+    showRejected(rejected);
+    renderFileList();
+    if (selectedFiles.length) {
+        processSelectedFiles();
+    }
+}
+
+function processSelectedFiles() {
+    if (!selectedFiles.length) return;
+    if (processInFlight) {
+        processQueued = true;
+        return;
+    }
+    processInFlight = true;
+    processQueued = false;
     document.getElementById('loadingSpinner').style.display = 'block';
+    hideError();
 
     const filesData = [];
     let filesRead = 0;
+    let readErrors = 0;
+    const total = selectedFiles.length;
 
-    Array.from(files).forEach(file => {
+    selectedFiles.forEach(function(file) {
         const reader = new FileReader();
         reader.onload = function(e) {
             filesData.push({
@@ -629,103 +807,367 @@ uploadBtn.addEventListener('click', function() {
                 content: e.target.result
             });
             filesRead++;
-
-            if (filesRead === files.length) {
-                // All files read, now upload
-                frappe.call({
-                    method: 'label_creator.api.labels.upload_and_process',
-                    args: {
-                        files_json: JSON.stringify(filesData)
-                    },
-                    callback: function(response) {
-                        document.getElementById('loadingSpinner').style.display = 'none';
-
-                        console.log('Upload response received:', response);
-
-                        // First, check if response and response.message exist
-                        if (!response || !response.message) {
-                            console.error('Invalid response structure:', response);
-                            showError('Server returned invalid response. Please check the Error Log.');
-                            return;
-                        }
-
-                        // Check if response.message is a string (might be HTML error)
-                        if (typeof response.message === 'string') {
-                            console.error('Response message is a string (possibly HTML error):', response.message);
-                            // Check if it looks like HTML
-                            if (response.message.includes('<html>') || response.message.includes('<!DOCTYPE')) {
-                                showError('Server returned an HTML error page. Please check the Error Log for details.');
-                            } else {
-                                showError('Error: ' + response.message);
-                            }
-                            return;
-                        }
-
-                        if (response.message.success) {
-                            // Validate that processed_content exists and is an array
-                            if (!response.message.processed_content) {
-                                console.error('Missing processed_content in response');
-                                showError('Server response is missing product data.');
-                                return;
-                            }
-
-                            if (!Array.isArray(response.message.processed_content)) {
-                                console.error('Invalid processed_content - not an array:', response.message.processed_content);
-                                showError('Server returned invalid data format. Expected array, got: ' + typeof response.message.processed_content);
-                                return;
-                            }
-
-                            // Validate that each item has required fields
-                            const invalidItems = response.message.processed_content.filter(item =>
-                                !item || typeof item !== 'object' || !item.sku || !item.product
-                            );
-
-                            if (invalidItems.length > 0) {
-                                console.error('Invalid items in processed_content:', invalidItems);
-                                showError(`Found ${invalidItems.length} invalid item(s) in product data. Please check the Error Log.`);
-                                return;
-                            }
-
-                            // Extra validation: check for HTML in item values
-                            const htmlPattern = /<[^>]+>/;
-                            const itemsWithHtml = response.message.processed_content.filter(item =>
-                                htmlPattern.test(String(item.sku)) ||
-                                htmlPattern.test(String(item.product)) ||
-                                htmlPattern.test(String(item.display_price))
-                            );
-
-                            if (itemsWithHtml.length > 0) {
-                                console.error('Items contain HTML:', itemsWithHtml);
-                                showError('Product data contains HTML content. Server may have returned an error page.');
-                                return;
-                            }
-
-                            console.log('Validation passed. Processing', response.message.processed_content.length, 'items');
-                            processedContent = response.message.processed_content;
-                            displayPreview(processedContent, response.message.total_labels);
-                        } else {
-                            const errorMsg = response.message.message || 'Unknown error processing files';
-                            console.error('Upload processing failed:', errorMsg);
-                            showError(errorMsg);
-                        }
-                    },
-                    error: function(error) {
-                        document.getElementById('loadingSpinner').style.display = 'none';
-                        console.error('Upload error:', error);
-                        showError('Error uploading files: ' + (error.message || 'Network error'));
-                    }
-                });
+            if (filesRead === total) {
+                sendFilesToServer(filesData, readErrors);
+            }
+        };
+        reader.onerror = function() {
+            readErrors++;
+            filesRead++;
+            if (filesRead === total) {
+                sendFilesToServer(filesData, readErrors);
             }
         };
         reader.readAsText(file);
     });
+}
+
+function sendFilesToServer(filesData, readErrors) {
+    if (!filesData.length) {
+        document.getElementById('loadingSpinner').style.display = 'none';
+        processInFlight = false;
+        showError('The selected files could not be read.');
+        if (processQueued) {
+            processQueued = false;
+            processSelectedFiles();
+        }
+        return;
+    }
+
+    frappe.call({
+        method: 'label_creator.api.labels.upload_and_process',
+        args: {
+            files_json: JSON.stringify(filesData)
+        },
+        callback: function(response) {
+            document.getElementById('loadingSpinner').style.display = 'none';
+            processInFlight = false;
+            if (processQueued) {
+                processQueued = false;
+                processSelectedFiles();
+                return;
+            }
+
+            console.log('Upload response received:', response);
+
+            if (!response || !response.message) {
+                console.error('Invalid response structure:', response);
+                showError('Server returned invalid response. Please check the Error Log.');
+                return;
+            }
+
+            if (typeof response.message === 'string') {
+                console.error('Response message is a string (possibly HTML error):', response.message);
+                if (response.message.includes('<html>') || response.message.includes('<!DOCTYPE')) {
+                    showError('Server returned an HTML error page. Please check the Error Log for details.');
+                } else {
+                    showError('Error: ' + response.message);
+                }
+                return;
+            }
+
+            const msg = response.message;
+            const warningParts = [];
+            if (readErrors) {
+                warningParts.push(readErrors + ' file(s) could not be read in the browser.');
+            }
+            if (msg.file_errors && msg.file_errors.length) {
+                warningParts.push(msg.file_errors.join('\n\n'));
+            }
+            if (msg.skipped_rows_count) {
+                const sample = (msg.skipped_rows_sample || []).join('\n');
+                warningParts.push(
+                    msg.skipped_rows_count + ' row(s) were skipped.' +
+                    (sample ? '\n' + sample : '')
+                );
+            }
+
+            if (msg.success) {
+                if (!msg.processed_content) {
+                    console.error('Missing processed_content in response');
+                    showError('Server response is missing product data.');
+                    return;
+                }
+                if (!Array.isArray(msg.processed_content)) {
+                    console.error('Invalid processed_content - not an array:', msg.processed_content);
+                    showError('Server returned invalid data format. Expected array, got: ' + typeof msg.processed_content);
+                    return;
+                }
+
+                const invalidItems = msg.processed_content.filter(function(item) {
+                    return !item || typeof item !== 'object' || !item.sku || !item.product;
+                });
+                if (invalidItems.length > 0) {
+                    console.error('Invalid items in processed_content:', invalidItems);
+                    showError('Found ' + invalidItems.length + ' invalid item(s) in product data. Please check the Error Log.');
+                    return;
+                }
+
+                const htmlPattern = /<[^>]+>/;
+                const itemsWithHtml = msg.processed_content.filter(function(item) {
+                    return htmlPattern.test(String(item.sku)) ||
+                        htmlPattern.test(String(item.product)) ||
+                        htmlPattern.test(String(item.display_price));
+                });
+                if (itemsWithHtml.length > 0) {
+                    console.error('Items contain HTML:', itemsWithHtml);
+                    showError('Product data contains HTML content. Server may have returned an error page.');
+                    return;
+                }
+
+                csvItems = msg.processed_content.map(function(item) {
+                    return {
+                        sku: item.sku,
+                        product: item.product,
+                        display_price: item.display_price,
+                        quantity: item.quantity,
+                        source: 'csv'
+                    };
+                });
+                hideError();
+                showWarnings(warningParts);
+                syncProcessedFromSources();
+            } else {
+                csvItems = [];
+                syncProcessedFromSources();
+                const errorMsg = msg.message || 'Unknown error processing files';
+                console.error('Upload processing failed:', errorMsg);
+                showError(errorMsg);
+                showWarnings([]);
+            }
+        },
+        error: function(error) {
+            document.getElementById('loadingSpinner').style.display = 'none';
+            processInFlight = false;
+            console.error('Upload error:', error);
+            showError('Error uploading files: ' + (error.message || 'Network error'));
+            if (processQueued) {
+                processQueued = false;
+                processSelectedFiles();
+            }
+        }
+    });
+}
+
+// Drag and drop — preventDefault so the browser does not navigate to the file
+['dragenter', 'dragover'].forEach(function(eventName) {
+    uploadArea.addEventListener(eventName, function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        uploadArea.classList.add('drag-over');
+    });
 });
+['dragleave', 'drop'].forEach(function(eventName) {
+    uploadArea.addEventListener(eventName, function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (eventName === 'dragleave' && uploadArea.contains(e.relatedTarget)) {
+            return;
+        }
+        uploadArea.classList.remove('drag-over');
+    });
+});
+uploadArea.addEventListener('drop', function(e) {
+    e.preventDefault();
+    e.stopPropagation();
+    uploadArea.classList.remove('drag-over');
+    addFiles(e.dataTransfer && e.dataTransfer.files);
+});
+
+document.addEventListener('dragover', function(e) {
+    e.preventDefault();
+});
+document.addEventListener('drop', function(e) {
+    e.preventDefault();
+});
+
+fileInput.addEventListener('change', function() {
+    addFiles(this.files);
+    this.value = '';
+});
+
+if (uploadBtn) {
+    uploadBtn.addEventListener('click', function() {
+        processSelectedFiles();
+    });
+}
 
 function showError(message) {
     document.getElementById('errorMessage').textContent = message;
     document.getElementById('errorSection').style.display = 'block';
     document.getElementById('errorSection').scrollIntoView({ behavior: 'smooth' });
 }
+
+function setSearchStatus(text, isError) {
+    const el = document.getElementById('itemSearchStatus');
+    el.textContent = text || '';
+    el.className = 'form-text mt-1' + (isError ? ' text-danger' : '');
+}
+
+function addErpItem(item, announce) {
+    const sku = String(item.sku || '').trim().toUpperCase();
+    if (!sku) {
+        setSearchStatus('That item has no SKU.', true);
+        return;
+    }
+    const qty = parseInt(item.quantity, 10) || 1;
+    let existing = null;
+    for (let i = 0; i < erpItems.length; i++) {
+        if (erpItems[i].sku === sku) { existing = erpItems[i]; break; }
+    }
+    if (existing) {
+        existing.quantity += qty;
+    } else {
+        erpItems.push({
+            sku: sku,
+            product: item.product,
+            display_price: item.display_price,
+            quantity: qty,
+            source: 'erp'
+        });
+    }
+    hideError();
+    syncProcessedFromSources();
+    if (announce !== false) {
+        setSearchStatus('Added ' + sku + (item.product ? ' — ' + item.product : '') + '.');
+    }
+}
+
+function renderSearchResults(items, query) {
+    const box = document.getElementById('itemSearchResults');
+    box.innerHTML = '';
+    (items || []).forEach(function(item) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'list-group-item list-group-item-action d-flex justify-content-between align-items-center';
+        const left = document.createElement('span');
+        left.textContent = item.sku + ' — ' + item.product;
+        const right = document.createElement('span');
+        right.className = 'text-muted';
+        right.textContent = '$' + item.display_price;
+        btn.appendChild(left);
+        btn.appendChild(right);
+        btn.addEventListener('click', function() {
+            addErpItem(item);
+            box.innerHTML = '';
+            const input = document.getElementById('itemSearch');
+            input.value = '';
+            input.focus();
+        });
+        box.appendChild(btn);
+    });
+}
+
+function handleSearchResults(items, query, fromEnter) {
+    const exact = (items || []).filter(function(item) {
+        return String(item.sku || '').toUpperCase() === String(query || '').trim().toUpperCase();
+    });
+    // Scanner-friendly: Enter on an exact SKU or single result adds it immediately
+    if (fromEnter && exact.length === 1) {
+        addErpItem(exact[0]);
+        document.getElementById('itemSearchResults').innerHTML = '';
+        document.getElementById('itemSearch').value = '';
+        return;
+    }
+    if (fromEnter && items.length === 1) {
+        addErpItem(items[0]);
+        document.getElementById('itemSearchResults').innerHTML = '';
+        document.getElementById('itemSearch').value = '';
+        return;
+    }
+    if (!items || !items.length) {
+        renderSearchResults([]);
+        setSearchStatus('No matching items found.', true);
+        return;
+    }
+    renderSearchResults(items, query);
+    setSearchStatus(items.length + ' item(s) found. Click one to add it.');
+}
+
+function searchErpItems(fromEnter) {
+    const input = document.getElementById('itemSearch');
+    const query = (input.value || '').trim();
+    if (!query) {
+        setSearchStatus('Type a SKU, name, or barcode first.', true);
+        return;
+    }
+    setSearchStatus('Searching…');
+    frappe.call({
+        method: 'label_creator.api.labels.search_items',
+        args: { query: query },
+        callback: function(response) {
+            if (!response || !response.message) {
+                setSearchStatus('Search failed. Please try again.', true);
+                return;
+            }
+            if (response.message.success === false) {
+                setSearchStatus(response.message.message || 'Search failed.', true);
+                return;
+            }
+            handleSearchResults(response.message.items || [], query, fromEnter);
+        },
+        error: function(error) {
+            console.error('Item search error:', error);
+            setSearchStatus('Search failed. Please try again.', true);
+        }
+    });
+}
+
+function preloadItemsFromQuery() {
+    const params = new URLSearchParams(window.location.search);
+    const raw = params.get('items');
+    if (!raw) return;
+    document.getElementById('loadingSpinner').style.display = 'block';
+    frappe.call({
+        method: 'label_creator.api.labels.get_items_for_labels',
+        args: { item_codes: raw },
+        callback: function(response) {
+            document.getElementById('loadingSpinner').style.display = 'none';
+            if (!response || !response.message) {
+                showError('Could not load the selected items.');
+                return;
+            }
+            const msg = response.message;
+            if (!msg.success) {
+                showError(msg.message || 'Could not load the selected items.');
+                return;
+            }
+            (msg.processed_content || []).forEach(function(item) {
+                addErpItem(item, false);
+            });
+            const missing = msg.missing || [];
+            if (missing.length) {
+                showWarnings(['These items could not be loaded: ' + missing.join(', ')]);
+            }
+            setSearchStatus('Loaded ' + (msg.processed_content || []).length + ' item(s) from the Item list.');
+        },
+        error: function(error) {
+            document.getElementById('loadingSpinner').style.display = 'none';
+            console.error('Preload error:', error);
+            showError('Could not load the selected items.');
+        }
+    });
+}
+
+document.addEventListener('DOMContentLoaded', function() {
+    const searchInput = document.getElementById('itemSearch');
+    const searchBtn = document.getElementById('itemSearchBtn');
+    if (searchBtn) {
+        searchBtn.addEventListener('click', function() {
+            searchErpItems(false);
+        });
+    }
+    if (searchInput) {
+        searchInput.addEventListener('keydown', function(e) {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                searchErpItems(true);
+            }
+        });
+    }
+    preloadItemsFromQuery();
+});
+
 
 function displayPreview(content, totalLabels) {
     document.getElementById('errorSection').style.display = 'none';
