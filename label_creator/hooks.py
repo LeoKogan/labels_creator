@@ -53,6 +53,16 @@ website_route_rules = [
 
 # include js in doctype views
 # doctype_js = {"doctype" : "public/js/doctype.js"}
+# Stage 2 (Print Labels buttons): one shared form script adds a "Print Labels"
+# button on ordering/receiving documents. Versioned here instead of UI Client Scripts.
+doctype_js = {
+	"Purchase Order": "public/js/print_labels_button.js",
+	"Purchase Receipt": "public/js/print_labels_button.js",
+	"Stock Entry": "public/js/print_labels_button.js",
+	"Consignor Dropoff": "public/js/print_labels_button.js",
+	"Item": "public/js/print_labels_button.js",
+	"Consignor Product": "public/js/print_labels_button.js",
+}
 doctype_list_js = {
 	"Item": "public/js/item_list.js"
 }
