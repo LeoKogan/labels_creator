@@ -437,6 +437,8 @@ TEXT_EDGE_MARGIN = 10
 TEXT_BLOCK_GAP = 1
 # Text is never shrunk below this size when fitting it on the label
 MIN_FONT_SIZE = 4.5
+# A SKU may shrink to this fraction of its set size to stay on one line
+SKU_MIN_SCALE = 0.75
 LINE_SPACING = 1.2
 # Helvetica glyph extents as a fraction of font size
 CAP_HEIGHT = 0.72
@@ -606,6 +608,15 @@ def draw_label(c, x, y, sku, name, price, label_width, label_height, config, qr_
         size = config.get(f"{prefix}_font_size", default_size)
         if other_shown and other_left > left and abs(offset(f"{other_prefix}_y_offset") - top) < size * LINE_SPACING:
             right = min(right, other_left - 2)
+        if prefix == "sku":
+            # A SKU is a code: keep it on one line by shrinking it a little
+            # (to no less than SKU_MIN_SCALE of its size) rather than
+            # splitting it ("8SD-HIB-" / "01") on a narrow label.
+            one_line = _fit_font_size(c, text, config.get("sku_font_type", default_font), size,
+                                      max(right, left + 1) - left,
+                                      min_size=max(size * SKU_MIN_SCALE, MIN_FONT_SIZE))
+            if c.stringWidth(text, config.get("sku_font_type", default_font), one_line) <= max(right, left + 1) - left:
+                size = one_line
         blocks.append(dict(
             kind=prefix, text=text, left=left, right=max(right, left + 1), top=top, wrap=True,
             font=config.get(f"{prefix}_font_type", default_font), size=size,
